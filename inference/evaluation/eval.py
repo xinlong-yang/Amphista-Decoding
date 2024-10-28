@@ -94,8 +94,6 @@ def get_model_answers(
             conv.append_message(conv.roles[0], qs)
             conv.append_message(conv.roles[1], None)
             prompt = conv.get_prompt()
-            # print("*" * 30)
-            # print(prompt)
             inputs = tokenizer([prompt], return_tensors="pt").to("cuda")
             input_ids = inputs.input_ids
             try:
@@ -219,8 +217,8 @@ def get_model_answers(
                 wall_time.append(total_time)
                 cur_accept_lengths_tree.extend(accept_length_tree)
                 conv.messages[-1][-1] = output # messages=[[role,content], [role, content], ...]
-                # print("output: ", output)
-            torch.cuda.empty_cache()
+               
+            # torch.cuda.empty_cache()
             all_speed.append(sum(new_tokens) / sum(wall_time))
             all_accept.append(sum(cur_accept_lengths_tree) / len(cur_accept_lengths_tree))
             choices.append({"index": i, "turns": turns, "idxs": idxs, "new_tokens": new_tokens, "wall_time": wall_time,
