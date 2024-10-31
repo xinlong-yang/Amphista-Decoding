@@ -1,8 +1,3 @@
-"""Generate answers with local models.
-
-Usage:
-python3 gen_model_answer.py --model-path lmsys/fastchat-t5-3b-v1.0 --model-id fastchat-t5-3b-v1.0
-"""
 import argparse
 # from evaluation.eval import run_eval, reorg_answer_file
 from fastchat.utils import str_to_torch_dtype
@@ -65,12 +60,11 @@ def amphista_forward(input_ids, attention_mask, model, tokenizer, max_new_tokens
     if isinstance(input_len, int):
         ends = [input_len] * batch_size
     else:
-        ends = copy.deepcopy(input_len) # 记录当前每个句子生成到哪里了，一开始就是初始化长度
+        ends = copy.deepcopy(input_len) # tracking
 
     target_length = torch.ones(batch_size, dtype=torch.int, device=input_ids.device) * max_new_tokens
     
     all_finished = torch.all(target_length<=0)
-    # for idx in range(max_steps):
     step = 0
     # decoded_texts = []
     eos_encountered = [False] * batch_size
@@ -135,24 +129,21 @@ def amphista_forward(input_ids, attention_mask, model, tokenizer, max_new_tokens
                 input_len_ = input_len
             else:
                 input_len_ = input_len[i] # prompt length
-            # 检查当前批次的文本是否包含结束符
+            
             if model.tokenizer.eos_token_id in input_ids[i, input_len_:]:
-                eos_encountered[i] = True # 如果有，则将其设置为eos
+                eos_encountered[i] = True 
             else:
                 ends[i] = len(input_ids[i])
             decoded_text = model.tokenizer.decode(
-                    input_ids[i, input_len_:ends[i]], # 这一轮新生成的一些token
+                    input_ids[i, input_len_:ends[i]], 
                     skip_special_tokens=True,
                     spaces_between_special_tokens=False,
                     clean_up_tokenization_spaces=True,
                 )
             # decoded_texts.append(decoded_text)
             decoded_texts[i] = decoded_text
-        # yield{"text": decoded_texts}
-        
         if all(eos_encountered):
                 break
-    # return decoded_texts, input_ids, new_token, accept_length_list
     return decoded_texts
 
 
@@ -313,25 +304,16 @@ if __name__ == "__main__":
     input_ids = encoded_text["input_ids"].to("cuda")
     attention_mask = encoded_text["attention_mask"].to("cuda")
 
-  
-    
-
-    # model.eval()
+    model.eval()
     import time
     start = time.time()
     o = amphista_forward(input_ids,attention_mask,model,tokenizer,512,args.amphista_choices)
     # o = model.generate(input_ids=input_ids, attention_mask=attention_mask, max_new_tokens=512, do_sample=False)
     end = time.time()
 
-    # # base model
-    # generated_ids = [
-    #     output_ids[len(input_id):] for input_id, output_ids in zip(input_ids, o)
-    # ]
-    # o = tokenizer.batch_decode(generated_ids, skip_special_tokens=True)
-
     import json
     len_prompt = len(your_message)
-    # with open("base_{}.json".format(len_prompt),'w') as f:
+    # with open("batch_{}.json".format(len_prompt),'w') as f:
     #     json.dump(o,f) 
     print(o, "time: ", end - start)
    
