@@ -11,7 +11,7 @@ accelerate launch --master_port=29501 train/train_w_fsdp.py \
          --bf16 True   \
          --output_dir test  \
          --num_train_epochs 5   \
-         --per_device_train_batch_size 3     \
+         --per_device_train_batch_size 4     \
          --per_device_eval_batch_size 4   \
          --gradient_accumulation_steps 4    \
          --evaluation_strategy "no" \
