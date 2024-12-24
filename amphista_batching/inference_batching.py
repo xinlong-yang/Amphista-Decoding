@@ -4,7 +4,6 @@ Usage:
 python3 gen_model_answer.py --model-path lmsys/fastchat-t5-3b-v1.0 --model-id fastchat-t5-3b-v1.0
 """
 import argparse
-from evaluation.eval import run_eval, reorg_answer_file
 from fastchat.utils import str_to_torch_dtype
 from fastchat.model import get_conversation_template
 from model.amphista.utils_amphista import *
@@ -21,16 +20,16 @@ def amphista_forward(input_ids, attention_mask, model, tokenizer, max_new_tokens
     input_ids = input_ids.clone()
     accept_length_list = []
 
-    # Cache medusa buffers (the fixed patterns for tree attention)
+    # Cache amphista buffers (the fixed patterns for tree attention)
     if hasattr(model, "amphista_choices") and model.amphista_choices == amphista_choices:
-        # Load the cached medusa buffer
-        medusa_buffers = model.medusa_buffers
+        # Load the cached amphista buffer
+        amphista_buffers = model.amphista_buffers
     else:
-        # Initialize the medusa buffer
-        medusa_buffers = generate_medusa_buffers(
+        # Initialize the amphista buffer
+        amphista_buffers = generate_amphista_buffers(
             amphista_choices, device=model.base_model.device
         )
-    model.medusa_buffers = medusa_buffers
+    model.amphista_buffers = amphista_buffers
     model.amphista_choices = amphista_choices
 
     # Initialize the past key and value states
@@ -53,18 +52,18 @@ def amphista_forward(input_ids, attention_mask, model, tokenizer, max_new_tokens
     # input_len = input_ids.shape[1]
     input_len = torch.sum(input_ids != tokenizer.pad_token_id, dim = 1) # (bs)记录每个输入句子的初始长度
     cur_length = input_len
-    reset_medusa_mode(model)
-    medusa_logits, logits = initialize_medusa(
-            input_ids, model, medusa_buffers["medusa_attn_mask"], past_key_values
+    reset_amphista_mode(model)
+    amphista_logits, logits = initialize_amphista(
+            input_ids, model, amphista_buffers["amphista_attn_mask"], past_key_values
     )
     new_token = 0
     
     for idx in range(max_steps): # idx: new decoding steps
         candidates, tree_candidates = generate_candidates(
-                medusa_logits,
+                amphista_logits,
                 logits,
-                medusa_buffers["tree_indices"],
-                medusa_buffers["retrieve_indices"],
+                amphista_buffers["tree_indices"],
+                amphista_buffers["retrieve_indices"],
                 temperature=temperature,
                 posterior_alpha=posterior_alpha,
                 posterior_threshold=posterior_threshold,
@@ -75,22 +74,22 @@ def amphista_forward(input_ids, attention_mask, model, tokenizer, max_new_tokens
                 model,
                 tree_candidates,
                 past_key_values,
-                medusa_buffers["medusa_position_ids"],
+                amphista_buffers["amphista_position_ids"],
                 input_ids,
-                medusa_buffers["retrieve_indices"],
+                amphista_buffers["retrieve_indices"],
             )
         best_candidate, accept_length = evaluate_posterior(
                 logits, candidates, temperature, posterior_threshold, posterior_alpha, top_p=top_p, sampling=sampling
             )
-        input_ids, logits, medusa_logits, new_token = update_inference_inputs(
+        input_ids, logits, amphista_logits, new_token = update_inference_inputs(
                 input_ids,
                 candidates,
                 best_candidate,
                 accept_length,
-                medusa_buffers["retrieve_indices"],
+                amphista_buffers["retrieve_indices"],
                 hidden_states,
                 logits,
-                # medusa_logits,
+                # amphista_logits,
                 new_token,
                 past_key_values_data,
                 current_length_data,
@@ -170,38 +169,38 @@ if __name__ == "__main__":
         "--temperature",
         type=float,
         default=0.7,
-        help="The temperature for medusa sampling.",
+        help="The temperature for amphista sampling.",
     )
     parser.add_argument(
         "--posterior-threshold",
         type=float,
         default=0.09,
-        help="The posterior threshold for medusa sampling.",
+        help="The posterior threshold for amphista sampling.",
     )
     parser.add_argument(
         "--posterior-alpha",
         type=float,
         default=0.3,
-        help="The posterior alpha for medusa sampling.",
+        help="The posterior alpha for amphista sampling.",
     )
     parser.add_argument(
         "--top_p",
         type=float,
         default=0.8,
-        help="The top_p for medusa sampling.",
+        help="The top_p for amphista sampling.",
     )
     parser.add_argument(
         "--sampling",
         type=str,
         default="typical",
-        help="The method for medusa sampling.",
+        help="The method for amphista sampling.",
     )
 
     parser.add_argument(
         "--amphista-choices",
         type=str,
         default="mc_sim_7b_63",
-        help="The medusa choices for medusa sampling.",
+        help="The amphista choices for amphista sampling.",
     )
     parser.add_argument(
         "--dtype",
@@ -258,27 +257,4 @@ if __name__ == "__main__":
             )
     print(output)
 
-    # run_eval(
-    #     model=model,
-    #     tokenizer=tokenizer,
-    #     forward_func=amphista_forward,
-    #     model_id=args.model_id,
-    #     question_file=question_file,
-    #     question_begin=args.question_begin,
-    #     question_end=args.question_end,
-    #     answer_file=answer_file,
-    #     max_new_tokens=args.max_new_tokens,
-    #     num_choices=args.num_choices,
-    #     num_gpus_per_model=args.num_gpus_per_model,
-    #     num_gpus_total=args.num_gpus_total,
-    #     amphista_choices=args.amphista_choices,
-    #     max_steps=args.max_steps,
-    #     temperature=args.temperature,
-    #     posterior_threshold=args.posterior_threshold,
-    #     posterior_alpha=args.posterior_alpha,
-    #     top_p=args.top_p,
-    #     sampling=args.sampling
-
-    # )
-
-    # reorg_answer_file(answer_file)
+  
