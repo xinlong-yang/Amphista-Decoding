@@ -25,7 +25,7 @@ IGNORE_TOKEN_ID = LabelSmoother.ignore_index
 # os.environ["WANDB_DISABLED"] = "True" # whether to use wandb
 
 
-# Customized for training Medusa heads
+# Customized for training amphista heads
 class CustomizedTrainer(Trainer):
     def compute_loss(self, model, inputs, return_outputs=False):
         """
@@ -53,52 +53,45 @@ class CustomizedTrainer(Trainer):
         loss = 0
         loss_fct = CrossEntropyLoss()
         loss_align = CrossEntropyLoss()
-        loss_gap = CrossEntropyLoss()
+
         log = {}
         orig = F.softmax(orig, dim=-1)
-
+        
         for i in range(amphista):
             # for input tokens, we need to predict token at t + 2 position
-            medusa_logits = logits[i, :, : -(2 + i)].contiguous()
-            medusa_labels = labels[..., 2 + i :].contiguous() 
+            amphista_logits = logits[i, :, : -(2 + i)].contiguous()
+            amphista_labels = labels[..., 2 + i :].contiguous() 
             # for base model logits, we need to keep same with t + 1 position since base model t+1 position's logits is used to predict t+2 position's token
             orig_logits = orig[:, 1 + i : -1].contiguous()
 
-            # as for gap align loss, we make each drafting' heads target as the same base model's hidden states
-            medusa_gap_logits = logits[i].contiguous().view(-1, logits.shape[-1]) # view() will return a new tensor but the storage is not changed
-            meudsa_gap_target = orig.contiguous().view(-1, orig.shape[-1])
-            loss_gap_mask = labels.view(-1).ne(IGNORE_TOKEN_ID)
-            loss_i_gap = loss_gap(medusa_gap_logits[loss_gap_mask], meudsa_gap_target[loss_gap_mask])
 
             # normal loss
-            medusa_logits = medusa_logits.view(-1, logits.shape[-1])
+            amphista_logits = amphista_logits.view(-1, logits.shape[-1])
             orig_logits = orig_logits.view(-1, logits.shape[-1]) # .view()
-            medusa_labels = medusa_labels.view(-1)
-            medusa_labels = medusa_labels.to(medusa_logits.device)
-            orig_logits = orig_logits.to(medusa_logits.device)
+            amphista_labels = amphista_labels.view(-1)
+            amphista_labels = amphista_labels.to(amphista_logits.device)
+            orig_logits = orig_logits.to(amphista_logits.device)
 
-            loss_mask = medusa_labels.ne(IGNORE_TOKEN_ID) # we need to mask user's prompt, medusa labels already contains IGNORE_TOKEN_ID but medusa_logits and original base model's logits are not
-            loss_i_ground = loss_fct(medusa_logits, medusa_labels)
+            loss_mask = amphista_labels.ne(IGNORE_TOKEN_ID) # we need to mask user's prompt, amphista labels already contains IGNORE_TOKEN_ID but amphista_logits and original base model's logits are not
+            loss_i_ground = loss_fct(amphista_logits, amphista_labels)
 
-            loss_i_align = loss_align(medusa_logits[loss_mask], orig_logits[loss_mask]) # cross-entropy to measure distribution, note that when passing target as probabilities in CrossEntropyLoss(), the prob should be in [0,1]
+            loss_i_align = loss_align(amphista_logits[loss_mask], orig_logits[loss_mask]) # cross-entropy to measure distribution, note that when passing target as probabilities in CrossEntropyLoss(), the prob should be in [0,1]
 
 
-            # loss += (loss_i_ground + loss_i_align)
-            loss += (loss_i_ground + loss_i_align + loss_i_gap)
+            loss += (loss_i_ground + loss_i_align)
 
         
-            not_ignore = medusa_labels.ne(IGNORE_TOKEN_ID)
-            medusa_labels = medusa_labels[not_ignore]
+            not_ignore = amphista_labels.ne(IGNORE_TOKEN_ID)
+            amphista_labels = amphista_labels[not_ignore]
 
             # Add top-k accuracy
             for k in range(1, 6):
-                _, topk = medusa_logits.topk(k, dim=-1)
+                _, topk = amphista_logits.topk(k, dim=-1)
                 topk = topk[not_ignore]
-                correct = topk.eq(medusa_labels.unsqueeze(-1)).any(-1)
-                log[f"medusa{i}_top{k}"] = correct.float().mean().item()
-            log[f"medusa{i}_ground_loss"] = loss_i_ground.item()
-            log[f"medusa{i}_align_loss"] = loss_i_align.item()
-            log[f"medusa{i}_gap_loss"] = loss_i_gap.item()
+                correct = topk.eq(amphista_labels.unsqueeze(-1)).any(-1)
+                log[f"amphista{i}_top{k}"] = correct.float().mean().item()
+            log[f"amphista{i}_ground_loss"] = loss_i_ground.item()
+            log[f"amphista{i}_align_loss"] = loss_i_align.item()
 
         self.log(log)
         return (loss, logits) if return_outputs else loss
@@ -141,11 +134,11 @@ class TrainingArguments(transformers.TrainingArguments):
     )
     amphista_num_heads: int = field(
         default=1,
-        metadata={"help": "Number of Medusa heads."},
+        metadata={"help": "Number of amphista heads."},
     )
     amphista_num_layers: int = field(
         default=1,
-        metadata={"help": "Number of layers for each Medusa head."},
+        metadata={"help": "Number of layers for each amphista head."},
     )
 
 
@@ -575,7 +568,7 @@ def train():
     )
    
     # Format output dir
-    training_args.output_dir = f"{training_args.output_dir}_medusa_mlp_{model_args.model_name_or_path.split('/')[-1]}_amphista_{training_args.amphista_num_heads}_layers_{training_args.amphista_num_layers}_1auto_1234mlp_onlylora256lm-gap-7B"
+    training_args.output_dir = f"{training_args.output_dir}_{model_args.model_name_or_path.split('/')[-1]}_amphista-extend_{training_args.amphista_num_heads}_layers_{training_args.amphista_num_layers}_1auto_1234mlp_onlylora256lm-nogap-7B"
 
     
 
@@ -610,6 +603,8 @@ def train():
             ):
                 cpu_state = trainer.model.state_dict()
                 amphista_head_dict = {k.replace('amphista_head.', ''): v for k, v in cpu_state.items() if 'amphista_head' in k}
+                act_blocks_dict = {k.replace('amphista_head.', ''): v for k, v in cpu_state.items() if 'amphista_head' in k}
+
                 print("amphsita_head finish.")
                 fc_first_dict = {k.replace('fc_first.', ''): v for k, v in cpu_state.items() if 'fc_first' in k}
                 fc_second_dict = {k.replace('fc_second.', ''): v for k, v in cpu_state.items() if 'fc_second' in k}
