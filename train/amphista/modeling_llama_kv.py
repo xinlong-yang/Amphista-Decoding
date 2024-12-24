@@ -2,7 +2,7 @@
 # Modifications are denoted by the symbol: [MODIFIED]
 # There are mainly two modifications:
 # 1. Using preallocated GPU memory for KVCache
-# 2. Modifying attention mask for integration with Medusa
+# 2. Modifying attention mask for integration with amphista
 
 """ PyTorch LLaMA model."""
 import math
@@ -833,12 +833,12 @@ class LlamaModel(LlamaPreTrainedModel):
                 expanded_attn_mask if combined_attention_mask is None else expanded_attn_mask + combined_attention_mask
             )
 
-        # [MODIFIED] add medusa mask
-        if hasattr(self, "medusa_mask") and self.medusa_mask is not None:
-            medusa_mask = self.medusa_mask
-            medusa_len = medusa_mask.size(-1)
-            combined_attention_mask[:, :, -medusa_len:, -medusa_len:][
-                medusa_mask == 0
+        # [MODIFIED] add amphista mask
+        if hasattr(self, "amphista_mask") and self.amphista_mask is not None:
+            amphista_mask = self.amphista_mask
+            amphista_len = amphista_mask.size(-1)
+            combined_attention_mask[:, :, -amphista_len:, -amphista_len:][
+                amphista_mask == 0
             ] = combined_attention_mask.min()
             
         return combined_attention_mask
