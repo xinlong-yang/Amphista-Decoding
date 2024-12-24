@@ -545,12 +545,29 @@ class AmphistaModel(nn.Module):
         self.amphista_head = nn.ModuleList(
             [
                 nn.Sequential(
+
                     *([ResBlock(self.hidden_size)] * self.amphista_num_layers[i]),
                     LoRA_head(self.hidden_size, self.vocab_size)
                 )
                 for i in range(amphista_num_heads)
             ]
         )
+
+
+        # self.act_blocks = nn.ModuleList([
+        #     nn.Sequential(
+        #         # *(ResBlock(self.hidden_size) for _ in range(self.amphista_num_layers[i]))
+        #         *(ResBlock(self.hidden_size) for _ in range(4))
+
+        #     )
+        #     for i in range(self.amphista)
+        # ])
+
+        # # Initialize amphista heads with DecomposedHead layers
+        # self.amphista_head = nn.ModuleList([
+        #     LoRA_head(self.hidden_size, self.vocab_size)
+        #     for _ in range(self.amphista + 2)
+        # ])
         
         # [ADD] self-attention
         self.self_attention = LlamaAttention(base_model.config)
@@ -561,7 +578,7 @@ class AmphistaModel(nn.Module):
         approximation_config.num_hidden_layers = 1 # only one layer
         approximation_config._attn_implementation="eager"
         # debug
-        self.approximation_embeding = nn.ModuleList([LlamaModel(approximation_config), LlamaModel(approximation_config)])
+        self.approximation_embeding = nn.ModuleList([LlamaModel(approximation_config), LlamaModel(approximation_config), LlamaModel(approximation_config)])
 
 
         self.fc_first  = nn.Linear(self.config.hidden_size * 2, self.hidden_size)
@@ -569,6 +586,7 @@ class AmphistaModel(nn.Module):
 
         # Ensure amphista_head's dtype and device align with the base_model
         self.amphista_head.to(self.base_model.dtype).to(self.base_model.device)
+        # self.act_blocks.to(self.base_model.dtype).to(self.base_model.device)
         self.self_attention.to(self.base_model.dtype).to(self.base_model.device)
         self.approximation_embeding.to(self.base_model.dtype).to(self.base_model.device)
         self.fc_first.to(self.base_model.dtype).to(self.base_model.device)
@@ -593,92 +611,6 @@ class AmphistaModel(nn.Module):
         """
         return self.tokenizer
 
-    @classmethod
-    def from_pretrained(
-        cls,
-        amphista_head_name_or_path,
-        base_model=None,
-        amphista_num_heads=None,
-        **kwargs,
-    ):
-        """
-        Args:
-            amphista_head_name_or_path (str): Name or path of the amphista head to load.
-            **kwargs: Additional keyword arguments for loading the base model.
-
-        Returns:
-            amphistaModel: A amphistaModel instance loaded from the given path.
-        """
-        amphista_config = AmphistaConfig.from_pretrained(amphista_head_name_or_path)
-        if amphista_num_heads is not None:
-            print("Overriding amphista_num_heads as:", amphista_num_heads)
-            amphista_config.amphista_num_heads = amphista_num_heads
-        if base_model is not None:
-            print("Overriding base_model as:", base_model)
-            amphista_config.base_model_name_or_path = base_model
-            
-        # loading different base model, each has its own modeling file
-        base_model = KVLlamaForCausalLM.from_pretrained(
-            amphista_config.base_model_name_or_path, **kwargs
-        )
-
-        # qwen2 base model
-        # base_model = Qwen2ForCausalLM.from_pretrained(
-        #     amphista_config.base_model_name_or_path, **kwargs
-        # )
-        
-        
-        model = cls(
-            base_model,
-            amphista_config.amphista_num_heads,
-            amphista_config.amphista_num_layers,
-            amphista_config.base_model_name_or_path,
-        )
-        # add amphista_head [TBD]
-        amphista_head_path = os.path.join(amphista_head_name_or_path, "amphista_lm_head.pt")
-        if os.path.exists(amphista_head_path):
-            filename = amphista_head_path
-        else:
-            filename = hf_hub_download(amphista_head_name_or_path, "amphista_lm_head.pt")
-        amphista_head_state_dict = torch.load(filename, map_location=base_model.device)
-        model.amphista_head.load_state_dict(amphista_head_state_dict, strict=True)
-
-        # add projection layers
-        amphista_fc_first_path = os.path.join(amphista_head_name_or_path, "fc_first.pt")
-        if os.path.exists(amphista_fc_first_path):
-            filename = amphista_fc_first_path
-        else:
-            filename = hf_hub_download(amphista_head_name_or_path, "fc_first.pt")
-        amphista_fc_first_dict = torch.load(filename, map_location=base_model.device)
-        model.fc_first.load_state_dict(amphista_fc_first_dict, strict=True)
-
-        amphista_fc_second_path = os.path.join(amphista_head_name_or_path, "fc_second.pt")
-        if os.path.exists(amphista_fc_second_path):
-            filename = amphista_fc_second_path
-        else:
-            filename = hf_hub_download(amphista_head_name_or_path, "fc_second.pt")
-        amphista_fc_second_dict = torch.load(filename, map_location=base_model.device)
-        model.fc_second.load_state_dict(amphista_fc_second_dict, strict=True)
-
-        # add self-attention
-        amphista_attention_path = os.path.join(amphista_head_name_or_path, "self_attention.pt")
-        if os.path.exists(amphista_attention_path):
-            filename = amphista_attention_path
-        else:
-            filename = hf_hub_download(amphista_head_name_or_path, "self_attention.pt")
-        attention_state_dict = torch.load(filename, map_location=base_model.device)
-        model.self_attention.load_state_dict(attention_state_dict, strict=True)
-
-        # add approximation
-        amphista_adaptation_path = os.path.join(amphista_head_name_or_path, "approximation_embeding.pt")
-        if os.path.exists(amphista_adaptation_path):
-            filename = amphista_adaptation_path
-        else:
-            filename = hf_hub_download(amphista_head_name_or_path, "approximation_embeding.pt")
-        adaptation_state_dict = torch.load(filename, map_location=base_model.device)
-        model.approximation_embeding.load_state_dict(adaptation_state_dict, strict=False)
-
-        return model
 
 
     def forward(
@@ -747,6 +679,7 @@ class AmphistaModel(nn.Module):
                     past_key_values=past_key_values[-2:-1], # adaptation layer need kv cache, we have preallocated for it
                     position_ids=position_ids
             )[0]
+
             hidden_states = self.fc_second(torch.cat([input_emds, hidden_states_12],dim=-1))
             hidden_states_34 = self.approximation_embeding[1](
                     inputs_embeds=hidden_states,
@@ -754,6 +687,7 @@ class AmphistaModel(nn.Module):
                     past_key_values=past_key_values[-1:],
                     position_ids=position_ids
             )[0]
+    
             
             for i in range(self.amphista):
                 if i < self.amphista / 2:
@@ -794,21 +728,22 @@ class AmphistaModel(nn.Module):
                     past_key_values=past_key_values,
                     position_ids=position_ids
                 )[0]
-               
+                 
                 for i in range(self.amphista):
                     if i < self.amphista / 2:
                         self_hidden_states.append(self.amphista_head[i][0](hidden_states_12))
                     else:
                         self_hidden_states.append(self.amphista_head[i][0](hidden_states_34))
+                
                 self_hidden_states = torch.stack(self_hidden_states, dim=0) # (4, bs, seqlen, dim)
                 self_hidden_states = torch.reshape(self_hidden_states.permute(1, 2, 0, 3), (-1, self.amphista, dim)) # (bs * seqlen, 4, dim)
                 self_hidden_states = self.self_attention(self_hidden_states)
                 self_hidden_states = torch.reshape(self_hidden_states, (bs, seqlen, self.amphista, dim)).permute(2, 0, 1, 3) # (4, bs, seqlen, dim)
                 
-                medusa_logits = []
+                amphista_logits = []
                 for i in range(self.amphista):
-                    medusa_logits.append(self.amphista_head[i][-1](self_hidden_states[i,]))
-                return torch.stack(medusa_logits, dim=0), orig
+                    amphista_logits.append(self.amphista_head[i][-1](self_hidden_states[i]))
+                return torch.stack(amphista_logits, dim=0), orig
 
             else:  # just for verification in a single forward
                 return hidden_states, outputs, orig
