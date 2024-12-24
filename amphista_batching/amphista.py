@@ -765,7 +765,7 @@ class AmphistaModel(nn.Module):
             
             self_hidden_states = []
 
-            hidden_states = self.fc_first(torch.cat([input_emds, hidden_states],dim=-1)) # 这里hidden_states和input_ids没有对上，这里只需要管怎么获得medusa logits即可，不需要管base model，也不需要管tree attention
+            hidden_states = self.fc_first(torch.cat([input_emds, hidden_states],dim=-1)) # 这里hidden_states和input_ids没有对上，这里只需要管怎么获得amphista logits即可，不需要管base model，也不需要管tree attention
 
             hidden_states_12 = self.approximation_embeding[0](
                     inputs_embeds=hidden_states,
