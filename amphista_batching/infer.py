@@ -1,3 +1,8 @@
+"""Generate answers with local models.
+
+Usage:
+python3 gen_model_answer.py --model-path lmsys/fastchat-t5-3b-v1.0 --model-id fastchat-t5-3b-v1.0
+"""
 import argparse
 # from evaluation.eval import run_eval, reorg_answer_file
 from fastchat.utils import str_to_torch_dtype
@@ -7,7 +12,6 @@ from utils_amphista import *
 from amphista import AmphistaModel
 from kv_cache_amphista import initialize_past_key_values
 from amphista_choices import *
-# from vllm import LLM, SamplingParams
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
 def amphista_forward(input_ids, attention_mask, model, tokenizer, max_new_tokens, amphista_choices=None, temperature=0.0, posterior_threshold=0.09, posterior_alpha=0.3, max_steps=512, top_p=0.8, sampling='typical'):
@@ -18,16 +22,16 @@ def amphista_forward(input_ids, attention_mask, model, tokenizer, max_new_tokens
     input_ids = input_ids.clone()
     accept_length_list = []
 
-    # Cache medusa buffers (the fixed patterns for tree attention)
+    # Cache amphista buffers (the fixed patterns for tree attention)
     if hasattr(model, "amphista_choices") and model.amphista_choices == amphista_choices:
-        # Load the cached medusa buffer
-        medusa_buffers = model.medusa_buffers
+        # Load the cached amphista buffer
+        amphista_buffers = model.amphista_buffers
     else:
-        # Initialize the medusa buffer
-        medusa_buffers = generate_medusa_buffers(
+        # Initialize the amphista buffer
+        amphista_buffers = generate_amphista_buffers(
             amphista_choices, device=model.base_model.device
         )
-    model.medusa_buffers = medusa_buffers
+    model.amphista_buffers = amphista_buffers
     model.amphista_choices = amphista_choices
 
     # Initialize the past key and value states
@@ -52,29 +56,30 @@ def amphista_forward(input_ids, attention_mask, model, tokenizer, max_new_tokens
     # cur_length = len(input_ids)
     input_len = (input_ids != model.tokenizer.pad_token_id).sum(dim=1) # (bs)记录了batch中每个sequence的输入长度
 
-    reset_medusa_mode(model)
-    medusa_logits, logits = initialize_medusa(
-            input_ids, model, medusa_buffers["medusa_attn_mask"], past_key_values, attention_mask, valid_length
+    reset_amphista_mode(model)
+    amphista_logits, logits = initialize_amphista(
+            input_ids, model, amphista_buffers["amphista_attn_mask"], past_key_values, attention_mask, valid_length
     )
     new_token = 0
     if isinstance(input_len, int):
         ends = [input_len] * batch_size
     else:
-        ends = copy.deepcopy(input_len) # tracking
+        ends = copy.deepcopy(input_len) # 记录当前每个句子生成到哪里了，一开始就是初始化长度
 
     target_length = torch.ones(batch_size, dtype=torch.int, device=input_ids.device) * max_new_tokens
     
     all_finished = torch.all(target_length<=0)
+    # for idx in range(max_steps):
     step = 0
     # decoded_texts = []
     eos_encountered = [False] * batch_size
     decoded_texts = dict()
     while not all_finished:
         candidates, tree_candidates = generate_candidates(
-                medusa_logits,
+                amphista_logits,
                 logits,
-                medusa_buffers["tree_indices"],
-                medusa_buffers["retrieve_indices"],
+                amphista_buffers["tree_indices"],
+                amphista_buffers["retrieve_indices"],
                 temperature=temperature,
                 posterior_alpha=posterior_alpha,
                 posterior_threshold=posterior_threshold,
@@ -87,20 +92,20 @@ def amphista_forward(input_ids, attention_mask, model, tokenizer, max_new_tokens
                 model,
                 tree_candidates,
                 past_key_values,
-                medusa_buffers["medusa_position_ids"],
+                amphista_buffers["amphista_position_ids"],
                 input_ids,
-                medusa_buffers["retrieve_indices"],
+                amphista_buffers["retrieve_indices"],
                 attention_mask
             )
         best_candidate, accept_length = evaluate_posterior(
                 logits, candidates, temperature, posterior_threshold, posterior_alpha, top_p=top_p, sampling=sampling
             )
-        input_ids, logits, medusa_logits, new_token, valid_length, attention_mask = update_inference_inputs(
+        input_ids, logits, amphista_logits, new_token, valid_length, attention_mask = update_inference_inputs(
                 input_ids,
                 candidates,
                 best_candidate,
                 accept_length,
-                medusa_buffers["retrieve_indices"],
+                amphista_buffers["retrieve_indices"],
                 hidden_states,
                 logits,
                 new_token,
@@ -129,21 +134,24 @@ def amphista_forward(input_ids, attention_mask, model, tokenizer, max_new_tokens
                 input_len_ = input_len
             else:
                 input_len_ = input_len[i] # prompt length
-            
+            # 检查当前批次的文本是否包含结束符
             if model.tokenizer.eos_token_id in input_ids[i, input_len_:]:
-                eos_encountered[i] = True 
+                eos_encountered[i] = True # 如果有，则将其设置为eos
             else:
                 ends[i] = len(input_ids[i])
             decoded_text = model.tokenizer.decode(
-                    input_ids[i, input_len_:ends[i]], 
+                    input_ids[i, input_len_:ends[i]], # 这一轮新生成的一些token
                     skip_special_tokens=True,
                     spaces_between_special_tokens=False,
                     clean_up_tokenization_spaces=True,
                 )
             # decoded_texts.append(decoded_text)
             decoded_texts[i] = decoded_text
+        # yield{"text": decoded_texts}
+        
         if all(eos_encountered):
                 break
+    # return decoded_texts, input_ids, new_token, accept_length_list
     return decoded_texts
 
 
@@ -209,38 +217,38 @@ if __name__ == "__main__":
         "--temperature",
         type=float,
         default=0.7,
-        help="The temperature for medusa sampling.",
+        help="The temperature for amphista sampling.",
     )
     parser.add_argument(
         "--posterior-threshold",
         type=float,
         default=0.09,
-        help="The posterior threshold for medusa sampling.",
+        help="The posterior threshold for amphista sampling.",
     )
     parser.add_argument(
         "--posterior-alpha",
         type=float,
         default=0.3,
-        help="The posterior alpha for medusa sampling.",
+        help="The posterior alpha for amphista sampling.",
     )
     parser.add_argument(
         "--top_p",
         type=float,
         default=0.8,
-        help="The top_p for medusa sampling.",
+        help="The top_p for amphista sampling.",
     )
     parser.add_argument(
         "--sampling",
         type=str,
         default="typical",
-        help="The method for medusa sampling.",
+        help="The method for amphista sampling.",
     )
 
     parser.add_argument(
         "--amphista-choices",
         type=str,
         default="mc_sim_7b_63",
-        help="The medusa choices for medusa sampling.",
+        help="The amphista choices for amphista sampling.",
     )
     parser.add_argument(
         "--dtype",
@@ -304,16 +312,25 @@ if __name__ == "__main__":
     input_ids = encoded_text["input_ids"].to("cuda")
     attention_mask = encoded_text["attention_mask"].to("cuda")
 
-    model.eval()
+  
+    
+
+    # model.eval()
     import time
     start = time.time()
     o = amphista_forward(input_ids,attention_mask,model,tokenizer,512,args.amphista_choices)
     # o = model.generate(input_ids=input_ids, attention_mask=attention_mask, max_new_tokens=512, do_sample=False)
     end = time.time()
 
+    # # base model
+    # generated_ids = [
+    #     output_ids[len(input_id):] for input_id, output_ids in zip(input_ids, o)
+    # ]
+    # o = tokenizer.batch_decode(generated_ids, skip_special_tokens=True)
+
     import json
     len_prompt = len(your_message)
-    # with open("batch_{}.json".format(len_prompt),'w') as f:
+    # with open("base_{}.json".format(len_prompt),'w') as f:
     #     json.dump(o,f) 
     print(o, "time: ", end - start)
    
