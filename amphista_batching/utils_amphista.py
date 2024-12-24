@@ -51,60 +51,60 @@ def pad_path(path, length, pad_value=-2):
     # Append the padding values to the original path and return the new list.
     return path + [pad_value] * (length - len(path))
 
-def generate_medusa_buffers(medusa_choices, device="cuda"):
+def generate_amphista_buffers(amphista_choices, device="cuda"):
     """
-    Generate buffers for the Medusa structure based on the provided choices.
+    Generate buffers for the amphista structure based on the provided choices.
     
     Parameters:
-    - medusa_choices (list): A nested list representing tree in the Medusa structure.
+    - amphista_choices (list): A nested list representing tree in the amphista structure.
     - device (str): Device to which the tensors should be moved. Default is "cuda".
     
     Returns:
-    - dict: A dictionary containing buffers related to the Medusa structure.
+    - dict: A dictionary containing buffers related to the amphista structure.
     """
 
-    # Sort the medusa_choices based on their lengths and then their values
-    sorted_medusa_choices = sorted(medusa_choices, key=lambda x: (len(x), x))
-    medusa_len = len(sorted_medusa_choices) + 1
+    # Sort the amphista_choices based on their lengths and then their values
+    sorted_amphista_choices = sorted(amphista_choices, key=lambda x: (len(x), x))
+    amphista_len = len(sorted_amphista_choices) + 1
 
     # Initialize depth_counts to keep track of how many choices have a particular depth
     depth_counts = []
     prev_depth = 0
-    for path in sorted_medusa_choices:
+    for path in sorted_amphista_choices:
         depth = len(path)
         if depth != prev_depth:
             depth_counts.append(0)
         depth_counts[depth - 1] += 1
         prev_depth = depth
     
-    # Create the attention mask for Medusa
-    medusa_attn_mask = torch.eye(medusa_len, medusa_len)
-    medusa_attn_mask[:, 0] = 1
+    # Create the attention mask for amphista
+    amphista_attn_mask = torch.eye(amphista_len, amphista_len)
+    amphista_attn_mask[:, 0] = 1
     start = 0
     for i in range(len(depth_counts)):
         for j in range(depth_counts[i]):
-            cur_medusa_choice = sorted_medusa_choices[start + j]
+            cur_amphista_choice = sorted_amphista_choices[start + j]
             # retrieve ancestor position
-            if len(cur_medusa_choice) == 1:
+            if len(cur_amphista_choice) == 1:
                 continue
             ancestor_idx = []
-            for c in range(len(cur_medusa_choice) - 1):
-                ancestor_idx.append(sorted_medusa_choices.index(cur_medusa_choice[:c+1]) + 1)
-            medusa_attn_mask[j + start + 1, ancestor_idx] = 1
+            for c in range(len(cur_amphista_choice) - 1):
+                ancestor_idx.append(sorted_amphista_choices.index(cur_amphista_choice[:c+1]) + 1)
+            amphista_attn_mask[j + start + 1, ancestor_idx] = 1
         start += depth_counts[i]
 
-    # Generate tree indices for the Medusa structure
-    medusa_tree_indices = torch.zeros(medusa_len, dtype=torch.long)
-    medusa_tree_indices[0] = 0
+    # Generate tree indices for the amphista structure
+    amphista_tree_indices = torch.zeros(amphista_len, dtype=torch.long)
+    amphista_tree_indices[0] = 0
     start = 0
     for i in range(len(depth_counts)):
         for j in range(depth_counts[i]):
-            cur_medusa_choice = sorted_medusa_choices[start + j]
-            medusa_tree_indices[start + j + 1] = cur_medusa_choice[-1] + TOPK * i + 1 ##根据每组最后一个节点和所在深度计算所在位置
+            cur_amphista_choice = sorted_amphista_choices[start + j]
+            amphista_tree_indices[start + j + 1] = cur_amphista_choice[-1] + TOPK * i + 1 ##根据每组最后一个节点和所在深度计算所在位置
         start += depth_counts[i]
     """
     逻辑上结构：
-                 A  (原始头预测token, 没在sorted_medusa_choices中)   
+                 A  (原始头预测token, 没在sorted_amphista_choices中)   
         
             B   C ... K (第一个头预测token, 预测topk个)
     
@@ -124,28 +124,28 @@ def generate_medusa_buffers(medusa_choices, device="cuda"):
     key:22
 
     不是所有路径都选，节点有可能被多条路径选多次，事先设置选64个路径
-    medusa_tree_indices: 所有路径经过的节点，根据从短到长，从小到大记录下平铺后最后一个节点序号
+    amphista_tree_indices: 所有路径经过的节点，根据从短到长，从小到大记录下平铺后最后一个节点序号
     """
 
-    # Generate position IDs for the Medusa structure
-    medusa_position_ids = torch.zeros(medusa_len, dtype=torch.long)
+    # Generate position IDs for the amphista structure
+    amphista_position_ids = torch.zeros(amphista_len, dtype=torch.long)
     start = 0
     for i in range(len(depth_counts)):
-        medusa_position_ids[start + 1: start + depth_counts[i] + 1] = i + 1
+        amphista_position_ids[start + 1: start + depth_counts[i] + 1] = i + 1
         start += depth_counts[i]
 
-    # Generate retrieval indices for Medusa structure verification
+    # Generate retrieval indices for amphista structure verification
     retrieve_indices_nest = []
     retrieve_paths = []
-    for i in range(len(sorted_medusa_choices)):
-        cur_medusa_choice = sorted_medusa_choices[-i-1] ##倒着循环
+    for i in range(len(sorted_amphista_choices)):
+        cur_amphista_choice = sorted_amphista_choices[-i-1] ##倒着循环
         retrieve_indice = []
-        if cur_medusa_choice in retrieve_paths:
+        if cur_amphista_choice in retrieve_paths:
             continue
         else:
-            for c in range(len(cur_medusa_choice)):
-                retrieve_indice.append(sorted_medusa_choices.index(cur_medusa_choice[:c+1]))
-                retrieve_paths.append(cur_medusa_choice[:c+1])
+            for c in range(len(cur_amphista_choice)):
+                retrieve_indice.append(sorted_amphista_choices.index(cur_amphista_choice[:c+1]))
+                retrieve_paths.append(cur_amphista_choice[:c+1])
         retrieve_indices_nest.append(retrieve_indice)
     max_length = max([len(x) for x in retrieve_indices_nest])
     retrieve_indices = [pad_path(path, max_length) for path in retrieve_indices_nest]
@@ -153,72 +153,72 @@ def generate_medusa_buffers(medusa_choices, device="cuda"):
     retrieve_indices = retrieve_indices + 1
     retrieve_indices = torch.cat([torch.zeros((retrieve_indices.shape[0], 1), dtype=torch.long), retrieve_indices], dim=1)
     # Aggregate the generated buffers into a dictionary
-    medusa_buffers = {
-        "medusa_attn_mask": medusa_attn_mask.unsqueeze(0).unsqueeze(0),
-        "tree_indices": medusa_tree_indices,
-        "medusa_position_ids": medusa_position_ids,
+    amphista_buffers = {
+        "amphista_attn_mask": amphista_attn_mask.unsqueeze(0).unsqueeze(0),
+        "tree_indices": amphista_tree_indices,
+        "amphista_position_ids": amphista_position_ids,
         "retrieve_indices": retrieve_indices,
         }
     
     # Move the tensors in the dictionary to the specified device
-    medusa_buffers = {
+    amphista_buffers = {
         k: v.clone().to(device)
         if isinstance(v, torch.Tensor)
         else torch.tensor(v,  device=device)
-        for k, v in medusa_buffers.items()
+        for k, v in amphista_buffers.items()
     }
-    return medusa_buffers
+    return amphista_buffers
 
 
-def initialize_medusa(input_ids, model, medusa_attn_mask, past_key_values, attention_mask, valid_length):
+def initialize_amphista(input_ids, model, amphista_attn_mask, past_key_values, attention_mask, valid_length):
     """
-    Initializes the Medusa structure for a given model.
+    Initializes the amphista structure for a given model.
 
     This function performs the following operations:
-    1. Forward pass through the model to obtain the Medusa logits, original model outputs, and logits.
-    2. Sets the Medusa attention mask within the base model.
+    1. Forward pass through the model to obtain the amphista logits, original model outputs, and logits.
+    2. Sets the amphista attention mask within the base model.
 
     Args:
     - input_ids (torch.Tensor): The input tensor containing token ids.
-    - model (MedusaLMHead): The model containing the Medusa layers and base model.
-    - medusa_attn_mask (torch.Tensor): The attention mask designed specifically for the Medusa structure.
+    - model (amphistaLMHead): The model containing the amphista layers and base model.
+    - amphista_attn_mask (torch.Tensor): The attention mask designed specifically for the amphista structure.
     - past_key_values (list of torch.Tensor): Contains past hidden states and past attention values.
 
     Returns:
-    - medusa_logits (torch.Tensor): Logits from the Medusa heads.
+    - amphista_logits (torch.Tensor): Logits from the amphista heads.
     - logits (torch.Tensor): Original logits from the base model.
     """
 
-    medusa_logits, outputs, logits = model(
+    amphista_logits, outputs, logits = model(
         input_ids, attention_mask=attention_mask, past_key_values=past_key_values, output_orig=True, init=True, valid_length=valid_length
     )
     
-    model.base_model.model.medusa_mask = medusa_attn_mask
-    return medusa_logits, logits
+    model.base_model.model.amphista_mask = amphista_attn_mask
+    return amphista_logits, logits
 
 
-def reset_medusa_mode(
+def reset_amphista_mode(
     model,
 ):
     """
-    Resets the Medusa settings and the past key-values to their initial state.
+    Resets the amphista settings and the past key-values to their initial state.
 
-    This function ensures that after any operations involving Medusa,
+    This function ensures that after any operations involving amphista,
     the base model and its settings return to their default state.
     Specifically, it performs the following tasks:
-    1. Clears the Medusa attention mask in the base model.
-    2. Resets the Medusa mode in the base model.
+    1. Clears the amphista attention mask in the base model.
+    2. Resets the amphista mode in the base model.
     3. Resets the current lengths in the past key-values to zero for all layers.
 
     Args:
-    - model (MedusaLMHead): The model containing the Medusa layers and base model.
+    - model (amphistaLMHead): The model containing the amphista layers and base model.
     - past_key_values (list of torch.Tensor): Contains past hidden states and past attention values.
 
     Returns:
     - past_key_values (list of torch.Tensor): Updated past hidden states and past attention values with reset lengths.
     """
-    model.base_model.model.medusa_mask = None
-    model.base_model.model.medusa_mode = None
+    model.base_model.model.amphista_mask = None
+    model.base_model.model.amphista_mode = None
 
 
 def reset_past_key_values(passed_key_values):
@@ -303,12 +303,12 @@ def get_typical_one_token(logit, temperature, posterior_threshold, posterior_alp
     return sampled_tokens
 
 
-def generate_candidates(medusa_logits, logits, tree_indices, retrieve_indices, temperature = 0, posterior_threshold=0.3, posterior_alpha = 0.09, top_p=0.8, sampling = 'typical', valid_length=None):
+def generate_candidates(amphista_logits, logits, tree_indices, retrieve_indices, temperature = 0, posterior_threshold=0.3, posterior_alpha = 0.09, top_p=0.8, sampling = 'typical', valid_length=None):
     """
     Generate candidates based on provided logits and indices.
     
     Parameters:
-    - medusa_logits (torch.Tensor): Logits associated with the Medusa structure.
+    - amphista_logits (torch.Tensor): Logits associated with the amphista structure.
     - logits (torch.Tensor): Original logits.
     - tree_indices (list or torch.Tensor): Indices associated with a tree structure.
     - retrieve_indices (list or torch.Tensor): Indices for retrieving candidates.
@@ -319,11 +319,11 @@ def generate_candidates(medusa_logits, logits, tree_indices, retrieve_indices, t
     
     if valid_length is not None:
         last_logits = extract_last_valid_logits(logits, valid_length)
-        # medusa_last_logits = extract_last_valid_logits(medusa_logits, valid_length)
-        medusa_last_logits = medusa_logits
+        # amphista_last_logits = extract_last_valid_logits(amphista_logits, valid_length)
+        amphista_last_logits = amphista_logits
     else:
         last_logits = logits
-        medusa_last_logits = medusa_logits
+        amphista_last_logits = amphista_logits
 
     # Greedy decoding: Select the most probable candidate from the original logits.
     # import pdb; pdb.set_trace()
@@ -337,12 +337,12 @@ def generate_candidates(medusa_logits, logits, tree_indices, retrieve_indices, t
         else:
             raise NotImplementedError
     
-    # Extract the TOPK candidates from the medusa logits.
+    # Extract the TOPK candidates from the amphista logits.
     # import pdb; pdb.set_trace()
-    candidates_medusa_logits = torch.topk(medusa_last_logits, TOPK, dim = -1).indices ##candidates_medusa_logits：[bs, medusa_head_num, TOPK]
+    candidates_amphista_logits = torch.topk(amphista_last_logits, TOPK, dim = -1).indices ##candidates_amphista_logits：[bs, amphista_head_num, TOPK]
     batch_size = candidates_logit.shape[0]
-    # Combine the selected candidate from the original logits with the topk medusa logits.
-    candidates = torch.cat([candidates_logit, candidates_medusa_logits.view(batch_size, -1)], dim=-1) # 51
+    # Combine the selected candidate from the original logits with the topk amphista logits.
+    candidates = torch.cat([candidates_logit, candidates_amphista_logits.view(batch_size, -1)], dim=-1) # 51
 
     # Map the combined candidates to the tree indices to get tree candidates.
     tree_candidates = candidates[:,tree_indices] # 64
@@ -365,14 +365,14 @@ def update_attention_mask(attention_mask, tree_candidates):
     extended_attention_mask = torch.cat((attention_mask, new_tokens), dim=1)
     return extended_attention_mask
 
-def update_position_id(medusa_position_ids, attention_mask, input_ids):
+def update_position_id(amphista_position_ids, attention_mask, input_ids):
     bs = input_ids.shape[0]
-    seqlen = medusa_position_ids.shape[0]
-    medusa_position_ids_unsqueezed = torch.unsqueeze(medusa_position_ids, dim=0)
-    medusa_position_ids_repeated = medusa_position_ids_unsqueezed.repeat(bs,1)
+    seqlen = amphista_position_ids.shape[0]
+    amphista_position_ids_unsqueezed = torch.unsqueeze(amphista_position_ids, dim=0)
+    amphista_position_ids_repeated = amphista_position_ids_unsqueezed.repeat(bs,1)
     valid_length = torch.unsqueeze(attention_mask.sum(dim=1), dim=-1)
     valid_length_repeated = valid_length.repeat(1, seqlen)
-    position_ids = medusa_position_ids_repeated + valid_length_repeated
+    position_ids = amphista_position_ids_repeated + valid_length_repeated
     return position_ids
 
 def update_attention_mask(attention_mask, tree_candidates):
@@ -386,7 +386,7 @@ def tree_decoding(
     model,
     tree_candidates,
     past_key_values,
-    medusa_position_ids,
+    amphista_position_ids,
     input_ids,
     retrieve_indices,
     attention_mask
@@ -398,20 +398,20 @@ def tree_decoding(
     - model (nn.Module): Model to be used for decoding the tree candidates.
     - tree_candidates (torch.Tensor): Input candidates based on a tree structure.
     - past_key_values (torch.Tensor): Past states, such as key and value pairs, used in attention layers.
-    - medusa_position_ids (torch.Tensor): Positional IDs associated with the Medusa structure.
+    - amphista_position_ids (torch.Tensor): Positional IDs associated with the amphista structure.
     - input_ids (torch.Tensor): Input sequence IDs.
     - retrieve_indices (list or torch.Tensor): Indices for reordering the logits.
     
     Returns:
-    - tuple: Returns medusa logits, regular logits, and other outputs from the model.
+    - tuple: Returns amphista logits, regular logits, and other outputs from the model.
     """
 
-    # Compute new position IDs by adding the Medusa position IDs to the length of the input sequence.
-    position_ids = update_position_id(medusa_position_ids, attention_mask, input_ids)
+    # Compute new position IDs by adding the amphista position IDs to the length of the input sequence.
+    position_ids = update_position_id(amphista_position_ids, attention_mask, input_ids)
     attention_mask = update_attention_mask(attention_mask, tree_candidates) # draft token这部分就是全1，然后和前面带padding(0)的(bs, input_ids.shape[1])
     
     # Use the model to decode the tree candidates. 
-    # The model is expected to return logits for the Medusa structure, original logits, and possibly other outputs.
+    # The model is expected to return logits for the amphista structure, original logits, and possibly other outputs.
     hidden_states, tree_logits = model(
         input_ids=tree_candidates,
         attention_mask=attention_mask,
@@ -742,7 +742,7 @@ def update_inference_inputs(
     - best_candidate (int): Index of the chosen best candidate.
     - accept_length (int): Length of the accepted candidate sequence.
     - retrieve_indices (torch.Tensor): Indices to map tree to a cartesian product.
-    - outputs, logits, medusa_logits (torch.Tensor): Model's outputs from the previous inference step.
+    - outputs, logits, amphista_logits (torch.Tensor): Model's outputs from the previous inference step.
     - new_token (int): Counter for the new tokens added during inference.
     - past_key_values_data (torch.Tensor): Tensor containing past hidden states for the transformer model.
     - current_length_data (torch.Tensor): Tensor containing the current length of sequences in the batch.
@@ -750,7 +750,7 @@ def update_inference_inputs(
     Returns:
     - input_ids (torch.Tensor): Updated input token sequences.
     - logits (torch.Tensor): Updated logits.
-    - medusa_logits (torch.Tensor): Updated medusa logits.
+    - amphista_logits (torch.Tensor): Updated amphista logits.
     - new_token (int): Updated counter for the new tokens added.
     """
     accept_length += 1 # (bs,) +1 means the token base model sampled
