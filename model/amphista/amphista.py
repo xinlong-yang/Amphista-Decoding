@@ -92,7 +92,7 @@ class LlamaAttention(nn.Module):
         bsz, q_len, _ = hidden_states.size()
         residual = hidden_states
         hidden_states = self.input_layernorm(hidden_states)
-        # [ADD] position embedding and residual connection?
+        
         pos_hidden_states = self.position_embedding(torch.tensor([0,1,2,3]).to(hidden_states.device)) # (4, dim)
         hidden_states = hidden_states + pos_hidden_states
         
@@ -527,9 +527,10 @@ class AmphistaModel(nn.Module):
         self.hidden_size = base_model.lm_head.weight.shape[-1]  
         self.vocab_size = base_model.lm_head.weight.shape[0]
         self.amphista = amphista_num_heads
-        self.amphista_num_layers = [num + 1 for num in range(amphista_num_layers)]
+        self.amphista_num_layers = [num + 1 for num in range(amphista_num_layers)] # different number of mlp layers for different drafting heads
         self.base_model_name_or_path = base_model_name_or_path
         self.tokenizer = AutoTokenizer.from_pretrained(self.base_model_name_or_path)
+
         # Create a list of amphista heads (normal lm heads)
         # self.amphista_head = nn.ModuleList(
         #     [
@@ -551,7 +552,7 @@ class AmphistaModel(nn.Module):
                 for i in range(amphista_num_heads)
             ]
         )
-        
+
         # [ADD] self-attention
         self.self_attention = LlamaAttention(base_model.config)
 
@@ -560,8 +561,8 @@ class AmphistaModel(nn.Module):
         approximation_config = deepcopy(self.config)
         approximation_config.num_hidden_layers = 1 # only one layer
         approximation_config._attn_implementation="eager"
-        self.approximation_embeding = nn.ModuleList([LlamaModel(approximation_config)] * 2)
-
+        # [NOTE] should note that definition should be the same as traning when doing inference
+        self.approximation_embeding = nn.ModuleList([LlamaModel(approximation_config), LlamaModel(approximation_config)])
 
         self.fc_first  = nn.Linear(self.config.hidden_size * 2, self.hidden_size)
         self.fc_second = nn.Linear(self.config.hidden_size * 2, self.hidden_size)
@@ -574,7 +575,7 @@ class AmphistaModel(nn.Module):
         self.fc_second.to(self.base_model.dtype).to(self.base_model.device)
 
 
-        # # using the LLM itself's lm_head to init (when using full lora head)
+        # using the LLM itself's lm_head to init (when using full lora head)
         # for i in range(amphista_num_heads):
         #     # Initialize the weights of each amphista_head using the base model's weights
         #     self.amphista_head[i][-1].weight.data[:] = base_model.lm_head.weight.data[:]
@@ -641,6 +642,7 @@ class AmphistaModel(nn.Module):
             filename = hf_hub_download(amphista_head_name_or_path, "amphista_lm_head.pt")
         amphista_head_state_dict = torch.load(filename, map_location=base_model.device)
         model.amphista_head.load_state_dict(amphista_head_state_dict, strict=True)
+
 
         # add projection layers
         amphista_fc_first_path = os.path.join(amphista_head_name_or_path, "fc_first.pt")
@@ -759,6 +761,7 @@ class AmphistaModel(nn.Module):
                     self_hidden_states.append(self.amphista_head[i][0](hidden_states_12[:,-1]))
                 else:
                     self_hidden_states.append(self.amphista_head[i][0](hidden_states_34[:,-1]))
+           
 
             self_hidden_states = torch.stack(self_hidden_states, dim=1)
             self_hidden_states = self.self_attention(self_hidden_states) # (bs, 4, dim), auto-embedding layer
@@ -775,7 +778,7 @@ class AmphistaModel(nn.Module):
             if self.training:
                 bs,seqlen,dim = hidden_states.shape
                 token = torch.argmax(orig[:, -1,:],dim=1, keepdim=True)
-                # here using the LLM's lm_head to sample a token and concat to input ids
+                # here using the LLM's lm_head to sample a token and concat to input ids, shift one token
                 input_ids = torch.cat((input_ids, token.to(input_ids.device)), dim=1)[:,1:]
                 self_hidden_states = []
                 input_emds = self.base_model.model.embed_tokens(input_ids)
@@ -804,10 +807,10 @@ class AmphistaModel(nn.Module):
                 self_hidden_states = self.self_attention(self_hidden_states)
                 self_hidden_states = torch.reshape(self_hidden_states, (bs, seqlen, self.amphista, dim)).permute(2, 0, 1, 3) # (4, bs, seqlen, dim)
                 
-                medusa_logits = []
+                amphista_logits = []
                 for i in range(self.amphista):
-                    medusa_logits.append(self.amphista_head[i][-1](self_hidden_states[i,]))
-                return torch.stack(medusa_logits, dim=0), orig
+                    amphista_logits.append(self.amphista_head[i][-1](self_hidden_states[i,]))
+                return torch.stack(amphista_logits, dim=0), orig
 
             else:  # just for verification in a single forward
                 return hidden_states, orig
